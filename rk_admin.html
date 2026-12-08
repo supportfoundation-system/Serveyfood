@@ -573,8 +573,8 @@ body{position:fixed; inset:0; height:auto;}
 </div>
 
 <script>
-const SUPABASE_URL = 'https://uhefxwccuqagnbrbidbh.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVoZWZ4d2NjdXFhZ25icmJpZGJoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYwMDI1NDYsImV4cCI6MjEwMTU3ODU0Nn0.EE5QWPVjSkZpUTU37hgiz4LsGMAfq87dxFOkt9OYynY';
+const SUPABASE_URL = 'https://lcyzhgotqjpkuturbtcz.supabase.co'; // ย้ายมาโปรเจกต์ Team Desk/Vote 8 ธ.ค. 2569
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxjeXpoZ290cWpwa3V0dXJidGN6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2MzA0MzgsImV4cCI6MjEwODIwNjQzOH0.P86jtoKu8bG25SPdO1syDxPqA0z6U4DLEpQ4MAMa2Wk';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
@@ -1055,15 +1055,30 @@ function wireModalInputs(){
   const startEl = document.getElementById('schStart'); if(startEl) startEl.onchange = e=>onScheduleStartChange(e.target.value);
 }
 function closeModal(){ state.modal=null; render(); }
+async function shrinkImage(file, maxSide){
+  try{
+    if(!/^image\/(jpeg|png|webp|heic|heif)/i.test(file.type)) return file;
+    const img = await createImageBitmap(file);
+    const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width*k); c.height = Math.round(img.height*k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+    return (out && out.size < file.size) ? out : file;
+  }catch(e){ return file; }
+}
 async function handleImageUpload(ev){
   const file = ev.target.files[0];
   if(!file) return;
   const bucket = state.modal.type==='vendor' ? 'rk-vendor-logos' : 'rk-menu-set-images';
   state.modal.uploading = true; render();
   try{
-    const ext = (file.name.split('.').pop()||'jpg').toLowerCase();
+    // ย่อรูปก่อนอัปโหลด (ด้านยาวสุด 1000px, JPEG 80%) ลดขนาดไฟล์และ egress
+    const blob = await shrinkImage(file, bucket==='rk-vendor-logos' ? 400 : 1000);
+    const ext = blob===file ? (file.name.split('.').pop()||'jpg').toLowerCase() : 'jpg';
     const path = Date.now()+'-'+Math.random().toString(16).slice(2)+'.'+ext;
-    const { error } = await sb.storage.from(bucket).upload(path, file, { cacheControl:'3600', upsert:false });
+    const { error } = await sb.storage.from(bucket).upload(path, blob, { cacheControl:'31536000', upsert:false, contentType: blob.type || file.type });
     if(error) throw error;
     const { data } = sb.storage.from(bucket).getPublicUrl(path);
     if(state.modal.type==='vendor') state.modal.data.logo_url = data.publicUrl;

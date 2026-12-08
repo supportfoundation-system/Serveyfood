@@ -600,6 +600,10 @@ const TABLE = 'food_survey_responses';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
+// ตาราง rk_* (โหวตเมนู/แจ้งปัญหา) ย้ายไปโปรเจกต์ Team Desk/Vote แล้ว 8 ธ.ค. 2569
+const sbRk = supabase.createClient('https://lcyzhgotqjpkuturbtcz.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxjeXpoZ290cWpwa3V0dXJidGN6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI2MzA0MzgsImV4cCI6MjEwODIwNjQzOH0.P86jtoKu8bG25SPdO1syDxPqA0z6U4DLEpQ4MAMa2Wk', {
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+});
 
 // หน่วยงาน/กลุ่ม ชุดเดียวกับ rk_feedback / rk_vote / rk_admin_results
 const UNIT_LOCATION = {
@@ -675,8 +679,8 @@ async function loadDashboard(){
   try{
     const [r1, r2, r3] = await Promise.all([
       sb.from(TABLE).select('*').order('created_at', { ascending:false }).range(0, 4999),
-      sb.from('rk_feedback').select('id,location_id,unit,category,status,message,anonymous,admin_reply,created_at').order('created_at', { ascending:false }).range(0, 4999),
-      sb.from('rk_locations').select('id,code,short_name'),
+      sbRk.from('rk_feedback').select('id,location_id,unit,category,status,message,anonymous,admin_reply,created_at').order('created_at', { ascending:false }).range(0, 4999),
+      sbRk.from('rk_locations').select('id,code,short_name'),
     ]);
     if(r1.error) throw r1.error;
     dash.responses = r1.data || [];
