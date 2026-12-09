@@ -720,6 +720,7 @@ function render(){
   if(state.tab==='menusets') html += renderMenuSets();
   if(state.tab==='schedule') html += renderSchedule();
   html += state.modal ? renderModal() : '';
+  html += state.bulk ? renderBulk() : '';
   el.innerHTML = html;
   wireModalInputs();
 }
@@ -791,7 +792,11 @@ function renderMenuSets(){
     <div class="card">
       <div class="sec-head">
         <div><div class="sec-title">เซทเมนู — ${MEAL_LABELS[state.menuMealFilter]} · ${DISH_LABELS[state.menuDishFilter]}</div><div class="sec-sub">มื้อเช้า/มื้อเย็น เปิดให้โหวตเฉพาะหน่วยงาน "${EXTRA_MEAL_UNIT}" (กลุ่มที่ 1) เท่านั้น ส่วนมื้อกลางวันเป็นมื้อหลักของทุกจุด</div></div>
-        <button class="btn-small primary" style="margin-left:auto;" ${state.selectedVendorId?'':'disabled'} onclick="openSetModal(null)">+ เพิ่มเซทเมนู</button>
+        <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="btn-small" ${state.selectedVendorId?'':'disabled'} onclick="document.getElementById('bulkInput').click()">⬆ อัปโหลดหลายรูป</button>
+          <button class="btn-small primary" ${state.selectedVendorId?'':'disabled'} onclick="openSetModal(null)">+ เพิ่มเซทเมนู</button>
+        </div>
+        <input type="file" id="bulkInput" accept="image/*" multiple style="display:none;" onchange="onBulkPick(event)">
       </div>
       <div class="seg-row">${mealTabs}</div>
       <div class="seg-row">${dishTabs}</div>
@@ -816,6 +821,109 @@ async function deleteSet(id){
   const { error } = await sb.from('rk_menu_sets').delete().eq('id', id);
   if(error){ alert('ผิดพลาด: '+error.message); return; }
   await loadMenuSets(); render();
+}
+
+/* ---------------- อัปโหลดหลายรูป (ชื่อไฟล์ = เลขเซท) ---------------- */
+// อ่านเลขเซทจากชื่อไฟล์ เช่น "เซท 1.jpg", "เซต12.png", "set_3.jpeg", "๕.jpg" → ใช้ตัวเลขชุดแรกในชื่อ
+function setNoFromName(name){
+  const base = String(name||'').replace(/\.[a-z0-9]+$/i,'').replace(/[๐-๙]/g, c => '๐๑๒๓๔๕๖๗๘๙'.indexOf(c));
+  const m = base.match(/\d+/);
+  return m ? parseInt(m[0],10) : null;
+}
+function onBulkPick(ev){
+  const files = Array.from(ev.target.files||[]).filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+  ev.target.value = '';
+  if(!files.length) return;
+  const meal = state.menuMealFilter||'lunch', dish = state.menuDishFilter||'savory';
+  const sets = state.sets.filter(s => (s.meal_period||'lunch')===meal && (s.dish_type||'savory')===dish);
+  const count = {};
+  const items = files.map(f => { const no = setNoFromName(f.name); if(no!=null) count[no]=(count[no]||0)+1; return { file:f, no, url: URL.createObjectURL(f), status:'' }; });
+  items.forEach(it => {
+    it.target = it.no!=null ? sets.find(s => s.set_no===it.no) : null;
+    it.dup = it.no!=null && count[it.no]>1;
+  });
+  items.sort((a,b) => (a.no==null?1e9:a.no) - (b.no==null?1e9:b.no));
+  state.bulk = { items, meal, dish, createNew:true, activeNew:true, running:false, done:false };
+  render();
+}
+function closeBulk(){
+  if(state.bulk && state.bulk.running) return;
+  (state.bulk?.items||[]).forEach(it => URL.revokeObjectURL(it.url));
+  state.bulk = null; render();
+}
+function bulkSkip(it){ return it.no==null || it.dup || (!it.target && !state.bulk.createNew); }
+function renderBulk(){
+  const b = state.bulk;
+  const vendor = state.vendors.find(v => v.id===state.selectedVendorId);
+  const ok = b.items.filter(it => !bulkSkip(it));
+  const nRep = ok.filter(it => it.target).length, nNew = ok.length - nRep;
+  const rows = b.items.map((it,i) => {
+    let act, col;
+    if(it.no==null){ act='ไม่พบเลขเซทในชื่อไฟล์ — ข้าม'; col='#D64550'; }
+    else if(it.dup){ act='เลขเซท '+it.no+' ซ้ำกับไฟล์อื่น — ข้าม'; col='#D64550'; }
+    else if(it.target){ act='ทับรูป เซทที่ '+it.no+': '+esc(it.target.set_name); col='#0F6FDE'; }
+    else if(b.createNew){ act='สร้างเซทใหม่ เซทที่ '+it.no; col='#0F9D58'; }
+    else { act='ยังไม่มีเซทที่ '+it.no+' — ข้าม'; col='#9AA3AE'; }
+    const st = it.status==='ok' ? '<span style="color:#0F9D58;font-weight:700;">✓ เสร็จ</span>' : it.status==='err' ? '<span style="color:#D64550;font-weight:700;" title="'+esc(it.err||'')+'">✗ ไม่สำเร็จ</span>' : it.status==='run' ? '<span style="color:#B8860B;font-weight:700;">กำลังอัปโหลด…</span>' : '';
+    return `<div style="display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid rgba(31,45,61,0.08);">
+      <img src="${it.url}" style="width:56px; height:56px; object-fit:cover; flex:none; border-radius:6px; background:#eee;">
+      ${it.target && it.target.image_url ? `<span style="flex:none; font-size:18px; color:#9AA3AE;">←</span><img src="${it.target.image_url}" style="width:40px; height:40px; object-fit:cover; flex:none; border-radius:6px; opacity:.6;">` : ''}
+      <div style="min-width:0; flex:1;">
+        <div style="font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(it.file.name)}</div>
+        <div style="font-size:12px; color:${col}; font-weight:600;">${act}</div>
+      </div>
+      <div style="flex:none; font-size:12px;">${st}</div>
+    </div>`; }).join('');
+  return `
+    <div class="modal-overlay" onclick="if(event.target===this) closeBulk();">
+      <div class="modal-card" style="max-width:620px;">
+        <h3>อัปโหลดหลายรูป — ${esc(vendor?.name||'')}</h3>
+        <div class="field-hint" style="margin:-8px 0 12px;">${MEAL_LABELS[b.meal]} · ${DISH_LABELS[b.dish]} · ระบบอ่านเลขเซทจากชื่อไฟล์ เช่น "เซท 1.jpg" → เซทที่ 1</div>
+        <label style="display:flex; gap:8px; align-items:center; font-size:14px; margin-bottom:6px;"><input type="checkbox" ${b.createNew?'checked':''} ${b.running||b.done?'disabled':''} onchange="state.bulk.createNew=this.checked; render();"> สร้างเซทใหม่ ถ้ายังไม่มีเลขเซทนั้น (ตั้งชื่อ "เซท N")</label>
+        ${b.createNew ? `<label style="display:flex; gap:8px; align-items:center; font-size:14px; margin-bottom:10px;"><input type="checkbox" ${b.activeNew?'checked':''} ${b.running||b.done?'disabled':''} onchange="state.bulk.activeNew=this.checked;"> เซทใหม่แสดงในหน้าโหวตทันที</label>` : ''}
+        <div style="max-height:50vh; overflow:auto; margin-bottom:12px;">${rows}</div>
+        <div style="font-size:14px; font-weight:600; margin-bottom:12px;">ทับรูปเดิม ${nRep} เซท · สร้างใหม่ ${nNew} เซท · ข้าม ${b.items.length-ok.length} ไฟล์</div>
+        <div class="modal-actions">
+          <button class="btn-outline" ${b.running?'disabled':''} onclick="closeBulk()">${b.done?'ปิด':'ยกเลิก'}</button>
+          ${b.done ? '' : `<button class="submit-btn" style="width:auto;" ${b.running||!ok.length?'disabled':''} onclick="runBulk()">${b.running?'กำลังอัปโหลด…':'อัปโหลด '+ok.length+' รูป'}</button>`}
+        </div>
+      </div>
+    </div>`;
+}
+function esc(t){ return String(t??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function runBulk(){
+  const b = state.bulk; if(!b || b.running) return;
+  b.running = true; render();
+  const bucket = 'rk-menu-set-images';
+  const pubPrefix = sb.storage.from(bucket).getPublicUrl('').data.publicUrl;
+  for(const it of b.items){
+    if(bulkSkip(it)) continue;
+    it.status = 'run'; render();
+    try{
+      const blob = await shrinkImage(it.file, 1000);
+      const ext = blob===it.file ? (it.file.name.split('.').pop()||'jpg').toLowerCase() : 'jpg';
+      const path = Date.now()+'-'+Math.random().toString(16).slice(2)+'.'+ext;
+      const { error: ue } = await sb.storage.from(bucket).upload(path, blob, { cacheControl:'31536000', upsert:false, contentType: blob.type || it.file.type });
+      if(ue) throw ue;
+      const url = sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+      if(it.target){
+        const old = it.target.image_url || '';
+        const { error } = await sb.from('rk_menu_sets').update({ image_url: url }).eq('id', it.target.id);
+        if(error) throw error;
+        // ลบรูปเก่าออกจาก Storage (ถ้าเป็นไฟล์ใน bucket นี้) เพื่อไม่ให้ค้าง
+        if(old.startsWith(pubPrefix)){ const oldPath = decodeURIComponent(old.slice(pubPrefix.length).split('#')[0].split('?')[0]); if(oldPath) await sb.storage.from(bucket).remove([oldPath]); }
+      }else{
+        const { error } = await sb.from('rk_menu_sets').insert({ vendor_id: state.selectedVendorId, set_no: it.no, set_name: 'เซท '+it.no, image_url: url, meal_period: b.meal, dish_type: b.dish, active: !!b.activeNew, sort_order: it.no });
+        if(error) throw error;
+      }
+      it.status = 'ok';
+    }catch(e){ it.status = 'err'; it.err = e.message || String(e); }
+    render();
+  }
+  b.running = false; b.done = true;
+  await loadMenuSets(); render();
+  const nErr = b.items.filter(it => it.status==='err').length;
+  if(nErr) alert('อัปโหลดไม่สำเร็จ '+nErr+' รูป (ชี้เมาส์ที่ "ไม่สำเร็จ" เพื่อดูสาเหตุ) ลองเลือกเฉพาะไฟล์นั้นอัปโหลดใหม่ได้');
 }
 
 /* ---------------- Schedule tab ---------------- */
